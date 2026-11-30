@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <queries>
+        <package android:name="com.tgc.sky.android" />
+        <package android:name="com.netease.sky" />
+        <package android:name="com.netease.sky.mi" />
+        <package android:name="com.netease.sky.vivo" />
+        <package android:name="com.netease.sky.nearme.gamecenter" />
+        <package android:name="com.tencent.tmgp.eyou.eygy" />
+        <package android:name="com.netease.sky.huawei" />
+        <package android:name="com.netease.sky.bilibili" />
+        <package android:name="com.netease.sky.m4399" />
+        <package android:name="com.netease.sky.aligames" />
+    </queries>
+    <application
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:theme="@style/AppTheme" android:allowBackup="false" android:supportsRtl="true">
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".ui.calibration.CalibrationActivity" android:exported="false" />
+        <service android:name=".overlay.OverlayService" android:exported="false" />
+        <service android:name=".touch.PianoAccessibilityService"
+            android:label="@string/piano_service_name"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice"
+                android:resource="@xml/piano_accessibility_service" />
+        </service>
+    </application>
+</manifest>
+
+

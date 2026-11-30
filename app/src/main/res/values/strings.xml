@@ -1,0 +1,3 @@
+<resources><string name="app_name">二狗光遇弹琴助手</string><string name="piano_service_name">二狗光遇弹琴助手 · 演奏触控</string>
+<string name="piano_service_description">按用户选择的曲谱模拟琴键触控，为防止误触，仅根据前台应用包名、窗口编号和焦点确认演奏目标。自动操作可能受游戏规则限制。</string>
+</resources>
