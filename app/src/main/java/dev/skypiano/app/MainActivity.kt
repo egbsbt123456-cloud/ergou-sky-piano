@@ -17,8 +17,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
@@ -33,10 +31,15 @@ import dev.skypiano.app.music.audio.AudioToMidiTranscriber
 import dev.skypiano.app.music.midi.AppPlaybackPlayer
 import dev.skypiano.app.music.midi.MidiDocument
 import dev.skypiano.app.overlay.GamePlaybackControls
+import dev.skypiano.app.overlay.OverlayPermission
 import dev.skypiano.app.ui.midi.MidiConversionScreen
+import dev.skypiano.app.ui.midi.MidiHomeScreen
+import dev.skypiano.app.ui.play.PlayHomeScreen
 import dev.skypiano.app.ui.practice.PracticeScreen
 import dev.skypiano.app.ui.recording.RecordingDraft
 import dev.skypiano.app.ui.recording.RecordingScreen
+import dev.skypiano.app.ui.settings.PermissionTutorialScreen
+import dev.skypiano.app.ui.settings.SettingsHomeScreen
 import dev.skypiano.app.ui.settings.AudioLicensesDialog
 import dev.skypiano.app.storage.ImportedScoreStore
 import dev.skypiano.app.storage.ScoreLibrarySnapshot
@@ -49,7 +52,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -62,14 +64,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Button
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -148,6 +148,7 @@ private fun App(lifecycle: Lifecycle, recordingDraft: RecordingDraft) {
         val working = busy || initializing
         var showPractice by rememberSaveable { mutableStateOf(false) }
         var showRecording by rememberSaveable { mutableStateOf(false) }
+        var showPermissionTutorial by rememberSaveable { mutableStateOf(false) }
         var currentTab by rememberSaveable { mutableStateOf(MainTab.LIBRARY) }
 
         suspend fun refreshLibrary() {
@@ -328,9 +329,14 @@ private fun App(lifecycle: Lifecycle, recordingDraft: RecordingDraft) {
             GamePlaybackControls.setStartPosition(scoreId, target)
         }
 
-        BackHandler(currentTab != MainTab.LIBRARY) {
-            if (audioJob != null) audioJob?.cancel()
+        BackHandler(showPermissionTutorial || currentTab != MainTab.LIBRARY) {
+            if (showPermissionTutorial) showPermissionTutorial = false
+            else if (audioJob != null) audioJob?.cancel()
             else currentTab = MainTab.LIBRARY
+        }
+        if (showPermissionTutorial) {
+            PermissionTutorialScreen(onBack = { showPermissionTutorial = false })
+            return@MaterialTheme
         }
         if (showAudioLicenses) AudioLicensesDialog(onClose = { showAudioLicenses = false })
         Scaffold(
@@ -439,7 +445,16 @@ private fun App(lifecycle: Lifecycle, recordingDraft: RecordingDraft) {
                             playableScore?.let { AppPlaybackPlayer.togglePlayPause(context, it, scoreId) }
                         }
                     ) {
-                        Text(if (appIsPlaying) "\u23F8" else "\u25B6", style = MaterialTheme.typography.headlineSmall)
+                        if (appIsPlaying) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_player_pause),
+                                contentDescription = null,
+                                modifier = Modifier.size(24.dp),
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        } else {
+                            Text("\u25B6", style = MaterialTheme.typography.headlineSmall)
+                        }
                     }
                 }
                 HorizontalDivider()
@@ -457,115 +472,46 @@ private fun App(lifecycle: Lifecycle, recordingDraft: RecordingDraft) {
                         builtInTitle = builtInScore?.name ?: "内置试奏曲",
                         modifier = Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 12.dp)
                     )
-                    MainTab.PLAY -> Column(
-                        modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(24.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text("弹琴", style = MaterialTheme.typography.headlineSmall)
-                        Button(
-                            enabled = !working && library != null,
-                            onClick = { GamePlaybackControls.open(context) },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("打开光遇演奏悬浮窗") }
-                        if (cardReady) {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text("开弹前预设光遇起点", style = MaterialTheme.typography.labelLarge)
-                                Text(
-                                    "当前位置 ${formatDuration((gameSeekPreviewMs?.toLong() ?: liveGamePositionMs))} / ${formatDuration(cardTotalMs)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Slider(
-                                    value = (gameSeekPreviewMs ?: liveGamePositionMs.toFloat()).coerceIn(0f, cardTotalMs.toFloat().coerceAtLeast(1f)),
-                                    onValueChange = { gameSeekPreviewMs = it },
-                                    onValueChangeFinished = {
-                                        val target = gameSeekPreviewMs
-                                        gameSeekPreviewMs = null
-                                        if (target != null) requestGameStartSeek(target.toLong())
-                                    },
-                                    valueRange = 0f..cardTotalMs.toFloat().coerceAtLeast(1f),
-                                    enabled = canSeekGameStart
-                                )
-                            }
-                        }
-                        Button(
-                            enabled = !working && library != null,
-                            onClick = { showPractice = true },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("应用内跟练") }
-                        Button(
-                            enabled = !working,
-                            onClick = { message = null; showRecording = true },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("弹奏录音") }
-                    }
-                    MainTab.MIDI -> Column(
-                        modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(24.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text("MIDI 转谱", style = MaterialTheme.typography.headlineSmall)
-                        Text("选择一个 MIDI 文件,进入选轨、移调和试听流程。", style = MaterialTheme.typography.bodyMedium)
-                        Button(enabled = !working, onClick = { midiPicker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
-                            Text("选择 MIDI 文件")
-                        }
-                        Button(enabled = !working, onClick = { audioPicker.launch(arrayOf("audio/*", "application/ogg")) },
-                            modifier = Modifier.fillMaxWidth()) {
-                            Text("选择音频 · 离线转 MIDI")
-                        }
-                        if (audioJob != null) {
-                            Text(if (audioProgress < 0) "正在识别音符…" else "正在识别音符 · $audioProgress%")
-                            if (audioProgress < 0) {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            } else {
-                                LinearProgressIndicator(progress = { audioProgress / 100f }, modifier = Modifier.fillMaxWidth())
-                            }
-                            TextButton(onClick = { audioJob?.cancel() }) { Text("取消识别") }
-                        } else {
-                            Text("适合纯钢琴录音，最长 10 分钟。耳听确认后再保存。", style = MaterialTheme.typography.bodySmall)
-                        }
-                        Button(enabled = !working, onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
-                            Text("导入琴谱(非 MIDI)")
-                        }
-                    }
-                    MainTab.SETTINGS -> {
-                        var showAdvanced by rememberSaveable { mutableStateOf(false) }
-                        Column(
-                            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(24.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Text("设置", style = MaterialTheme.typography.headlineSmall)
-                            OutlinedButton(
-                                onClick = { showAudioLicenses = true },
-                                modifier = Modifier.fillMaxWidth()
-                            ) { Text("音频转谱开源许可") }
-                            Button(
-                                onClick = { context.startActivity(Intent(context, CalibrationActivity::class.java)) },
-                                modifier = Modifier.fillMaxWidth()
-                            ) { Text("琴键校准配置") }
-                            Button(
-                                onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
-                                modifier = Modifier.fillMaxWidth()
-                            ) { Text("无障碍权限设置") }
-                            Button(
-                                onClick = { exportDiagnostics.launch("二狗光遇弹琴助手-诊断日志.txt") },
-                                modifier = Modifier.fillMaxWidth()
-                            ) { Text("导出诊断日志") }
-                            Text(
-                                "二狗光遇弹琴助手 ${BuildConfig.VERSION_NAME}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            HorizontalDivider()
-                            OutlinedButton(onClick = { showAdvanced = !showAdvanced }, modifier = Modifier.fillMaxWidth()) {
-                                Text(if (showAdvanced) "高级设置 \u25be" else "高级设置 \u25b8")
-                            }
-                            if (showAdvanced) {
-                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    DebugTouchTestEntry()
-                                }
-                            }
-                        }
-                    }
+                    MainTab.PLAY -> PlayHomeScreen(
+                        lifecycle = lifecycle,
+                        ready = !working && library != null,
+                        recordingEnabled = !working,
+                        showGameStart = cardReady,
+                        gameStartMs = gameSeekPreviewMs ?: liveGamePositionMs.toFloat(),
+                        durationMs = cardTotalMs,
+                        positionLabel = "${formatDuration(gameSeekPreviewMs?.toLong() ?: liveGamePositionMs)} / ${formatDuration(cardTotalMs)}",
+                        canSeek = canSeekGameStart,
+                        onPreviewSeek = { gameSeekPreviewMs = it },
+                        onCommitSeek = {
+                            val target = gameSeekPreviewMs
+                            gameSeekPreviewMs = null
+                            if (target != null) requestGameStartSeek(target.toLong())
+                        },
+                        onOpenOverlay = { GamePlaybackControls.open(context) },
+                        onPractice = { showPractice = true },
+                        onRecord = { message = null; showRecording = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                    MainTab.MIDI -> MidiHomeScreen(
+                        enabled = !working,
+                        transcriptionProgress = audioProgress.takeIf { audioJob != null },
+                        onChooseMidi = { midiPicker.launch(arrayOf("*/*")) },
+                        onChooseAudio = { audioPicker.launch(arrayOf("audio/*", "application/ogg")) },
+                        onChooseScore = { picker.launch(arrayOf("*/*")) },
+                        onCancelTranscription = { audioJob?.cancel() },
+                        modifier = Modifier.weight(1f)
+                    )
+                    MainTab.SETTINGS -> SettingsHomeScreen(
+                        versionLabel = "二狗光遇弹琴助手 ${BuildConfig.VERSION_NAME}",
+                        onCalibrate = { context.startActivity(Intent(context, CalibrationActivity::class.java)) },
+                        onAccessibility = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+                        onOverlayPermission = { context.startActivity(OverlayPermission.buildPermissionSettingsIntent(context)) },
+                        onTutorial = { showPermissionTutorial = true },
+                        onExportDiagnostics = { exportDiagnostics.launch("二狗光遇弹琴助手-诊断日志.txt") },
+                        onOpenLicenses = { showAudioLicenses = true },
+                        modifier = Modifier.weight(1f),
+                        advancedContent = { DebugTouchTestEntry() }
+                    )
                 }
             }
         }

@@ -1,7 +1,9 @@
 package dev.skypiano.app.ui.library
 
 import android.net.Uri
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.animateDpAsState
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,23 +12,32 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
+import dev.skypiano.app.R
 import dev.skypiano.app.storage.*
 import kotlinx.coroutines.CancellationException
 
@@ -44,14 +55,6 @@ private sealed interface LibraryDialog {
     data object FilterByCategory : LibraryDialog
     data class ManageSelected(val score: LibraryScore) : LibraryDialog
 }
-
-/** 四个筛选口径的全局统计,不随当前关键字/筛选变化,只随曲库内容变化。 */
-private data class LibraryCounts(
-    val total: Int = 0,
-    val favorites: Int = 0,
-    val recent: Int = 0,
-    val categories: Int = 0
-)
 
 private enum class LibraryFilterTab { ALL, FAVORITES, RECENT, CATEGORY }
 
@@ -86,25 +89,23 @@ internal fun ScoreLibraryScreen(
     val loadError = state.loadError
     var retry by remember { mutableIntStateOf(0) }
     val categories = library?.categories.orEmpty()
+    val categoryLabel = when (categoryMode) {
+        "all" -> "全部"
+        "none" -> "未分类"
+        else -> categories.firstOrNull { it.id == categoryMode }?.title ?: "全部"
+    }
     val favoritesOnly = activeTab == LibraryFilterTab.FAVORITES
     val recentOnly = activeTab == LibraryFilterTab.RECENT
 
-    var counts by remember { mutableStateOf(LibraryCounts()) }
     var selectedLibraryScore by remember { mutableStateOf<LibraryScore?>(null) }
     LaunchedEffect(revision) {
         try {
             val all = ImportedScoreStore.snapshot(context.applicationContext)
             selectedLibraryScore = all.scores.firstOrNull { it.id == all.selectedId }
-            counts = LibraryCounts(
-                total = all.scores.size,
-                favorites = all.scores.count { it.isFavorite },
-                recent = all.scores.count { it.lastPlayedAtMs != null },
-                categories = all.categories.size
-            )
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            // 统计失败不阻塞主列表,保留上一次的数字即可。
+            // 选曲快照失败时保留上一次选曲，曲库列表仍由 controller 加载。
         }
     }
 
@@ -139,8 +140,8 @@ internal fun ScoreLibraryScreen(
     }
 
     val current = library
-    val selectedScore = selectedLibraryScore?.takeIf { it.id == current?.selectedId }
-    val canManageSelected = !busy && selectedScore != null
+    val selectedScore = current?.scores?.firstOrNull { it.id == current.selectedId }
+        ?: selectedLibraryScore?.takeIf { it.id == current?.selectedId }
 
     LazyColumn(
         modifier.fillMaxSize().imePadding(),
@@ -162,8 +163,18 @@ internal fun ScoreLibraryScreen(
             )
         }
         item {
-            FilterCardsRow(
-                counts = counts,
+            ManagementCardsRow(
+                enabled = !busy,
+                hasSelectedScore = selectedScore != null,
+                onImport = { importer.launch(arrayOf("*/*")) },
+                onManageCategories = { dialog = LibraryDialog.ManageCategories },
+                onManageSelected = { selectedScore?.let { dialog = LibraryDialog.ManageSelected(it) } },
+                onExportSelected = { selectedScore?.let { export(it) } }
+            )
+        }
+        item {
+            LibraryFilterBar(
+                categoryLabel = categoryLabel,
                 activeTab = activeTab,
                 enabled = !busy,
                 onSelect = { tab ->
@@ -175,16 +186,6 @@ internal fun ScoreLibraryScreen(
                 }
             )
         }
-        item {
-            ManagementCardsRow(
-                enabled = !busy,
-                canManageSelected = canManageSelected,
-                onImport = { importer.launch(arrayOf("*/*")) },
-                onManageCategories = { dialog = LibraryDialog.ManageCategories },
-                onManageSelected = { selectedScore?.let { dialog = LibraryDialog.ManageSelected(it) } },
-                onExportSelected = { selectedScore?.let { export(it) } }
-            )
-        }
 
         if (current == null) {
             if (loadError == null) item { Text("正在读取琴谱…") }
@@ -192,20 +193,7 @@ internal fun ScoreLibraryScreen(
         }
         if (!recentOnly && current.scores.size > 1) {
             item {
-                var sortOpen by remember { mutableStateOf(false) }
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                    TextButton(onClick = { sortOpen = true }, enabled = !busy) {
-                        Text(sortLabels.getValue(sort))
-                    }
-                    DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
-                        sortLabels.forEach { (order, label) ->
-                            DropdownMenuItem(text = { Text(label) }, onClick = {
-                                sort = order
-                                sortOpen = false
-                            })
-                        }
-                    }
-                }
+                LibrarySortPanel(sort = sort, enabled = !busy, onSort = { sort = it })
             }
         }
         if (activeTab == LibraryFilterTab.ALL && builtInTitle.contains(keyword.trim(), ignoreCase = true)) item {
@@ -360,7 +348,9 @@ private fun LibrarySearchField(value: String, onValueChange: (String) -> Unit, e
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(50),
         placeholder = { Text("搜索曲名") },
-        leadingIcon = { Text("🔍", style = MaterialTheme.typography.bodyLarge) },
+        leadingIcon = {
+            Icon(painterResource(R.drawable.ic_library_search), contentDescription = null, modifier = Modifier.size(20.dp))
+        },
         trailingIcon = {
             if (value.isNotEmpty()) {
                 IconButton(onClick = { onValueChange("") }) { Text("✕") }
@@ -373,58 +363,169 @@ private fun LibrarySearchField(value: String, onValueChange: (String) -> Unit, e
     )
 }
 
-/** 搜索框下方四张等宽小卡片:全部/收藏/最近/分类,数字来自曲库整体统计。 */
 @Composable
-private fun FilterCardsRow(
-    counts: LibraryCounts,
+private fun LibrarySortPanel(
+    sort: ScoreLibrarySort,
+    enabled: Boolean,
+    onSort: (ScoreLibrarySort) -> Unit
+) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = expanded) { expanded = false }
+
+    Column(Modifier.fillMaxWidth()) {
+        TextButton(
+            onClick = { expanded = !expanded },
+            enabled = enabled,
+            modifier = Modifier
+                .align(Alignment.Start)
+                .semantics { stateDescription = if (expanded) "已展开" else "已收起" },
+            contentPadding = PaddingValues(start = 4.dp, end = 10.dp)
+        ) {
+            Icon(
+                painterResource(R.drawable.ic_library_sort),
+                contentDescription = null,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(sortLabels.getValue(sort), style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.width(4.dp))
+            Icon(
+                painterResource(R.drawable.ic_library_filter_chevron),
+                contentDescription = null,
+                modifier = Modifier.size(14.dp).rotate(if (expanded) 180f else 0f)
+            )
+        }
+        if (expanded) {
+            val colors = MaterialTheme.colorScheme
+            val shape = RoundedCornerShape(12.dp)
+            Column(
+                Modifier.fillMaxWidth()
+                    .clip(shape)
+                    .background(colors.surface)
+                    .border(1.dp, colors.outlineVariant, shape)
+                    .selectableGroup()
+                    .padding(vertical = 4.dp)
+            ) {
+                sortLabels.forEach { (order, label) ->
+                    val active = order == sort
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .selectable(
+                                selected = active,
+                                enabled = enabled,
+                                role = Role.RadioButton,
+                                onClick = {
+                                    onSort(order)
+                                    expanded = false
+                                }
+                            )
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            label,
+                            modifier = Modifier.weight(1f),
+                            color = if (active) colors.primary else colors.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                        if (active) {
+                            Icon(
+                                painterResource(R.drawable.ic_library_sort_check),
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = colors.primary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryFilterBar(
+    categoryLabel: String,
     activeTab: LibraryFilterTab,
     enabled: Boolean,
     onSelect: (LibraryFilterTab) -> Unit
 ) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterTabCard("全部", "${counts.total} 首", activeTab == LibraryFilterTab.ALL, enabled, Modifier.weight(1f)) {
-            onSelect(LibraryFilterTab.ALL)
+    val dividerColor = MaterialTheme.colorScheme.outlineVariant
+    Column(Modifier.fillMaxWidth()) {
+        HorizontalDivider(color = dividerColor)
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            FilterTabCard("全部", activeTab == LibraryFilterTab.ALL, enabled, Modifier.weight(1f)) {
+                onSelect(LibraryFilterTab.ALL)
+            }
+            FilterTabCard("收藏", activeTab == LibraryFilterTab.FAVORITES, enabled, Modifier.weight(1f)) {
+                onSelect(LibraryFilterTab.FAVORITES)
+            }
+            FilterTabCard("最近", activeTab == LibraryFilterTab.RECENT, enabled, Modifier.weight(1f)) {
+                onSelect(LibraryFilterTab.RECENT)
+            }
+            FilterTabCard(
+                "分类",
+                activeTab == LibraryFilterTab.CATEGORY,
+                enabled,
+                Modifier.weight(1.9f),
+                categoryLabel = categoryLabel
+            ) { onSelect(LibraryFilterTab.CATEGORY) }
         }
-        FilterTabCard("收藏", "${counts.favorites} 首", activeTab == LibraryFilterTab.FAVORITES, enabled, Modifier.weight(1f)) {
-            onSelect(LibraryFilterTab.FAVORITES)
-        }
-        FilterTabCard("最近", "${counts.recent} 首", activeTab == LibraryFilterTab.RECENT, enabled, Modifier.weight(1f)) {
-            onSelect(LibraryFilterTab.RECENT)
-        }
-        FilterTabCard("分类", "${counts.categories} 类", activeTab == LibraryFilterTab.CATEGORY, enabled, Modifier.weight(1f)) {
-            onSelect(LibraryFilterTab.CATEGORY)
-        }
+        HorizontalDivider(color = dividerColor)
     }
 }
 
 @Composable
 private fun FilterTabCard(
     label: String,
-    count: String,
     isActive: Boolean,
     enabled: Boolean,
     modifier: Modifier = Modifier,
+    categoryLabel: String? = null,
     onClick: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
+    val container = if (isActive) colors.primary else Color.Transparent
+    val content = if (isActive) colors.onPrimary else colors.onSurfaceVariant
     Card(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier.semantics { selected = isActive },
-        shape = RoundedCornerShape(14.dp),
-        border = if (isActive) BorderStroke(1.2.dp, colors.primary) else BorderStroke(1.dp, colors.outlineVariant),
+        shape = RoundedCornerShape(10.dp),
+        border = if (categoryLabel != null) BorderStroke(1.dp, colors.outline) else null,
         colors = CardDefaults.cardColors(
-            containerColor = if (isActive) colors.primaryContainer else colors.surface,
-            contentColor = if (isActive) colors.onPrimaryContainer else colors.onSurface
+            containerColor = container,
+            contentColor = content,
+            disabledContainerColor = container,
+            disabledContentColor = content.copy(alpha = 0.55f)
         )
     ) {
-        Column(
-            Modifier.fillMaxWidth().padding(vertical = 10.dp, horizontal = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 5.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(2.dp))
-            Text(count, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
+            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (categoryLabel != null) {
+                Text(
+                    categoryLabel,
+                    modifier = Modifier.weight(1f, fill = false),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Icon(
+                    painterResource(R.drawable.ic_library_filter_chevron),
+                    contentDescription = null,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
         }
     }
 }
@@ -433,22 +534,23 @@ private fun FilterTabCard(
 @Composable
 private fun ManagementCardsRow(
     enabled: Boolean,
-    canManageSelected: Boolean,
+    hasSelectedScore: Boolean,
     onImport: () -> Unit,
     onManageCategories: () -> Unit,
     onManageSelected: () -> Unit,
     onExportSelected: () -> Unit
 ) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ManagementActionCard("导入", "琴谱", enabled, Modifier.weight(1f), onImport)
-        ManagementActionCard("管理", "分类", enabled, Modifier.weight(1f), onManageCategories)
-        ManagementActionCard("管理", "琴谱", enabled && canManageSelected, Modifier.weight(1f), onManageSelected)
-        ManagementActionCard("导出", "琴谱", enabled && canManageSelected, Modifier.weight(1f), onExportSelected)
+        ManagementActionCard(R.drawable.ic_library_import, "导入", "琴谱", enabled, Modifier.weight(1f), onImport)
+        ManagementActionCard(R.drawable.ic_library_categories, "管理", "分类", enabled, Modifier.weight(1f), onManageCategories)
+        ManagementActionCard(R.drawable.ic_library_score, "管理", "琴谱", enabled && hasSelectedScore, Modifier.weight(1f), onManageSelected)
+        ManagementActionCard(R.drawable.ic_library_export, "导出", "琴谱", enabled && hasSelectedScore, Modifier.weight(1f), onExportSelected)
     }
 }
 
 @Composable
 private fun ManagementActionCard(
+    @DrawableRes icon: Int,
     line1: String,
     line2: String,
     enabled: Boolean,
@@ -470,6 +572,12 @@ private fun ManagementActionCard(
             Modifier.fillMaxWidth().padding(vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            Icon(
+                painter = painterResource(icon),
+                contentDescription = null,
+                modifier = Modifier.padding(bottom = 5.dp).size(36.dp).alpha(if (enabled) 1f else 0.45f),
+                tint = Color.Unspecified
+            )
             Text(line1, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
             Text(line2, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
         }

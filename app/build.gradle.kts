@@ -5,11 +5,6 @@ plugins {
     // 版本与现有 Kotlin/Compose 编译插件保持一致(2.2.10),不单独引入不同版本。
     id("org.jetbrains.kotlin.plugin.serialization")
 }
-val personalDemoAssetsDir = providers.gradleProperty("personalDemoAssetsDir")
-if (personalDemoAssetsDir.isPresent) {
-    layout.buildDirectory.set(rootProject.layout.buildDirectory.dir("personal-demo/app"))
-}
-
 android {
     namespace = "dev.skypiano.app"
     compileSdk = 36
@@ -18,11 +13,8 @@ android {
         minSdk = 26
         targetSdk = 36
         testInstrumentationRunner = "dev.skypiano.app.P2DeviceChecks"
-        versionCode = 31
-        versionName = "0.0.31"
-    }
-    personalDemoAssetsDir.orNull?.let { directory ->
-        sourceSets.getByName("debug").assets.srcDir(file(directory))
+        versionCode = 32
+        versionName = "0.0.32"
     }
     buildFeatures {
         compose = true
