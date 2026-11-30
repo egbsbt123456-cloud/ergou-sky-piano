@@ -1,0 +1,12 @@
+Basic Pitch
+Copyright 2022 Spotify AB
+
+This product includes software developed at
+Spotify AB (http://www.spotify.com/).
+
+Model and window constants: https://github.com/spotify/basic-pitch/tree/v0.4.0
+Bundled model SHA-256: 3db297d54af8e01c6e5618245c956b1d71b6a2b978cb2dedb527173186552676
+The application uses the original Spotify model. The window processing was adapted for streaming input on Android.
+
+Google LiteRT 1.4.1 (Android model runtime), Apache License 2.0.
+Source: https://github.com/google-ai-edge/LiteRT/tree/v1.4.1

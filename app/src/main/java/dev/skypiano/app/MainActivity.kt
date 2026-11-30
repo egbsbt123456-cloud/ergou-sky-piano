@@ -28,6 +28,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import dev.skypiano.app.music.BuiltInScore
 import dev.skypiano.app.music.MusicScore
+import dev.skypiano.app.music.audio.AudioMidiResult
+import dev.skypiano.app.music.audio.AudioToMidiTranscriber
 import dev.skypiano.app.music.midi.AppPlaybackPlayer
 import dev.skypiano.app.music.midi.MidiDocument
 import dev.skypiano.app.overlay.GamePlaybackControls
@@ -35,6 +37,7 @@ import dev.skypiano.app.ui.midi.MidiConversionScreen
 import dev.skypiano.app.ui.practice.PracticeScreen
 import dev.skypiano.app.ui.recording.RecordingDraft
 import dev.skypiano.app.ui.recording.RecordingScreen
+import dev.skypiano.app.ui.settings.AudioLicensesDialog
 import dev.skypiano.app.storage.ImportedScoreStore
 import dev.skypiano.app.storage.ScoreLibrarySnapshot
 import dev.skypiano.app.ui.library.ScoreLibraryScreen
@@ -42,6 +45,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
@@ -57,6 +62,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -85,7 +92,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent { App(lifecycle, recordingDraft) }
-        Log.i("SkyPiano", "ACTIVITY_CREATED version=0.0.29")
+        Log.i("SkyPiano", "ACTIVITY_CREATED version=${BuildConfig.VERSION_NAME}")
     }
 }
 
@@ -131,6 +138,11 @@ private fun App(lifecycle: Lifecycle, recordingDraft: RecordingDraft) {
             }
         }
         var midi by remember { mutableStateOf<MidiDocument?>(null) }
+        var audioResult by remember { mutableStateOf<AudioMidiResult?>(null) }
+        var audioJob by remember { mutableStateOf<Job?>(null) }
+        val progressFlow = remember { MutableStateFlow(-1) }
+        val audioProgress by progressFlow.collectAsState()
+        var showAudioLicenses by rememberSaveable { mutableStateOf(false) }
         var busy by remember { mutableStateOf(false) }
         var initializing by remember { mutableStateOf(true) }
         val working = busy || initializing
@@ -193,6 +205,56 @@ private fun App(lifecycle: Lifecycle, recordingDraft: RecordingDraft) {
                         throw cancelled
                     } catch (error: Exception) {
                         message = "MIDI 转谱失败:${error.message ?: "请重试"}"
+                    } finally {
+                        busy = false
+                    }
+                }
+            }
+        }
+
+        val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null && !busy) {
+                busy = true
+                progressFlow.value = -1
+                message = null
+                audioJob = scope.launch {
+                    try {
+                        val result = AudioToMidiTranscriber.convert(context, uri) { progressFlow.value = it }
+                        audioResult = result
+                        midi = result.document
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: LinkageError) {
+                        Log.w("SkyPiano", "Offline audio runtime unavailable", error)
+                        message = "本机无法启动离线音频识别"
+                    } catch (error: Exception) {
+                        message = "音频转 MIDI 失败：" +
+                            (if (error is dev.skypiano.app.music.midi.MidiConversionException) error.message
+                            else "请试试本机的普通 WAV、MP3 或 M4A 文件")
+                    } finally {
+                        audioJob = null
+                        busy = false
+                    }
+                }
+            }
+        }
+        val exportMidi = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/midi")) { uri ->
+            val bytes = audioResult?.midi
+            if (uri != null && bytes != null && !busy) {
+                busy = true
+                message = null
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            val output = context.contentResolver.openOutputStream(uri)
+                                ?: error("无法打开保存位置")
+                            output.use { it.write(bytes) }
+                        }
+                        message = "识别出的 MIDI 已保存"
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        message = "MIDI 保存失败，请换个位置重试"
                     } finally {
                         busy = false
                     }
@@ -266,7 +328,11 @@ private fun App(lifecycle: Lifecycle, recordingDraft: RecordingDraft) {
             GamePlaybackControls.setStartPosition(scoreId, target)
         }
 
-        BackHandler(currentTab != MainTab.LIBRARY) { currentTab = MainTab.LIBRARY }
+        BackHandler(currentTab != MainTab.LIBRARY) {
+            if (audioJob != null) audioJob?.cancel()
+            else currentTab = MainTab.LIBRARY
+        }
+        if (showAudioLicenses) AudioLicensesDialog(onClose = { showAudioLicenses = false })
         Scaffold(
             bottomBar = {
                 if (!showRecording && !showPractice && midi == null) {
@@ -274,6 +340,7 @@ private fun App(lifecycle: Lifecycle, recordingDraft: RecordingDraft) {
                         MainTab.entries.forEach { tab ->
                             NavigationBarItem(
                                 selected = currentTab == tab,
+                                enabled = audioJob == null || currentTab == tab,
                                 onClick = { currentTab = tab },
                                 icon = { Text(tab.glyph) },
                                 label = { Text(tab.label) }
@@ -315,11 +382,15 @@ private fun App(lifecycle: Lifecycle, recordingDraft: RecordingDraft) {
                     lifecycle = lifecycle,
                     saving = busy,
                     saveError = message,
-                    onBack = { midi = null; message = null },
+                    onBack = { midi = null; audioResult = null; message = null },
+                    onExportMidi = audioResult?.let { result ->
+                        { exportMidi.launch(result.document.fileName) }
+                    },
                     onSave = { score ->
                         updateLibrary("保存琴谱失败", "MIDI 已转谱并加入曲库") {
                             ImportedScoreStore.saveScore(context, score)
                             midi = null
+                            audioResult = null
                         }
                     },
                     modifier = Modifier.fillMaxSize().padding(insets).padding(horizontal = 16.dp)
@@ -437,6 +508,21 @@ private fun App(lifecycle: Lifecycle, recordingDraft: RecordingDraft) {
                         Button(enabled = !working, onClick = { midiPicker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
                             Text("选择 MIDI 文件")
                         }
+                        Button(enabled = !working, onClick = { audioPicker.launch(arrayOf("audio/*", "application/ogg")) },
+                            modifier = Modifier.fillMaxWidth()) {
+                            Text("选择音频 · 离线转 MIDI")
+                        }
+                        if (audioJob != null) {
+                            Text(if (audioProgress < 0) "正在识别音符…" else "正在识别音符 · $audioProgress%")
+                            if (audioProgress < 0) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            } else {
+                                LinearProgressIndicator(progress = { audioProgress / 100f }, modifier = Modifier.fillMaxWidth())
+                            }
+                            TextButton(onClick = { audioJob?.cancel() }) { Text("取消识别") }
+                        } else {
+                            Text("适合纯钢琴录音，最长 10 分钟。耳听确认后再保存。", style = MaterialTheme.typography.bodySmall)
+                        }
                         Button(enabled = !working, onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
                             Text("导入琴谱(非 MIDI)")
                         }
@@ -448,6 +534,10 @@ private fun App(lifecycle: Lifecycle, recordingDraft: RecordingDraft) {
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text("设置", style = MaterialTheme.typography.headlineSmall)
+                            OutlinedButton(
+                                onClick = { showAudioLicenses = true },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("音频转谱开源许可") }
                             Button(
                                 onClick = { context.startActivity(Intent(context, CalibrationActivity::class.java)) },
                                 modifier = Modifier.fillMaxWidth()
@@ -460,7 +550,11 @@ private fun App(lifecycle: Lifecycle, recordingDraft: RecordingDraft) {
                                 onClick = { exportDiagnostics.launch("二狗光遇弹琴助手-诊断日志.txt") },
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text("导出诊断日志") }
-                            Text("二狗光遇弹琴助手 0.0.29", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                "二狗光遇弹琴助手 ${BuildConfig.VERSION_NAME}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                             HorizontalDivider()
                             OutlinedButton(onClick = { showAdvanced = !showAdvanced }, modifier = Modifier.fillMaxWidth()) {
                                 Text(if (showAdvanced) "高级设置 \u25be" else "高级设置 \u25b8")

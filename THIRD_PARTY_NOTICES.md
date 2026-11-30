@@ -1,5 +1,8 @@
 # 第三方说明
 
+离线音频转谱使用 Spotify Basic Pitch v0.4.0 的原版 nmp.tflite 模型以及移植的窗口处理。版权和许可证随包附带，见 app/src/main/assets/basic-pitch/NOTICE.txt 和 LICENSE.txt。
+Android 模型运行使用 Google LiteRT 1.4.1。完整许可及依赖署名见 app/src/main/assets/basic-pitch/LiteRT-LICENSE.txt。
+
 本工程 Kotlin 和界面代码独立编写。未移植 muscriptor2sky。
 AndroidX/Compose：Apache-2.0，来源 https://android.googlesource.com/platform/frameworks/support/ 。
 构建工具和 Kotlin/Compose 插件使用各自许可；依赖由 Gradle 从官方仓库下载。

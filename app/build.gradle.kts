@@ -18,13 +18,16 @@ android {
         minSdk = 26
         targetSdk = 36
         testInstrumentationRunner = "dev.skypiano.app.P2DeviceChecks"
-        versionCode = 29
-        versionName = "0.0.29"
+        versionCode = 31
+        versionName = "0.0.31"
     }
     personalDemoAssetsDir.orNull?.let { directory ->
         sourceSets.getByName("debug").assets.srcDir(file(directory))
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -32,6 +35,7 @@ android {
     kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 }
 dependencies {
+    implementation("com.google.ai.edge.litert:litert:1.4.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
@@ -48,6 +52,10 @@ dependencies {
 
 
 tasks.withType<Test>().configureEach {
+    providers.gradleProperty("basicPitchCheckDir").orNull?.let {
+        inputs.dir(it)
+        systemProperty("basicPitchCheckDir", it)
+    }
     providers.gradleProperty("scoreSamplesDir").orNull?.let { systemProperty("scoreSamplesDir", it) }
 }
 

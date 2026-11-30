@@ -57,7 +57,8 @@ internal fun MidiConversionScreen(
     saveError: String?,
     onBack: () -> Unit,
     onSave: (MusicScore) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onExportMidi: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -224,6 +225,9 @@ internal fun MidiConversionScreen(
                 Text("调整音高 ${result.remappedNotes} 个 · 合并或简化 $skipped 个", style = MaterialTheme.typography.bodySmall)
             }
             (audioError ?: saveError)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (onExportMidi != null) {
+                TextButton(enabled = !saving, onClick = onExportMidi) { Text("导出识别 MIDI") }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(enabled = !saving && (result != null || preview != null), onClick = {
                     if (preview != null) {
