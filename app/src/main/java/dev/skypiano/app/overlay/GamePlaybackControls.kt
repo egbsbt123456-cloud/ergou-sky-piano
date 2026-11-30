@@ -88,13 +88,18 @@ internal class GamePlaybackControls(private val service: PianoAccessibilityServi
     private var playingScoreName: String? = null
     private var playingScoreId: String? = null
     private var controlIssue: String? = null
+    private val coveredKeysHint = "请拖动悬浮窗，让开琴键后再开始"
+
     private val gate = object : TouchDispatcher {
         override val isAvailable: Boolean
             get() = armed != null && armed == currentGame() &&
                 !OverlayService.editGate.blocksPlayback && AndroidTouchDispatcher.isAvailable
         override val limits get() = AndroidTouchDispatcher.limits
         override fun dispatch(plan: GesturePlan, onResult: (TouchResult) -> Unit): Boolean {
-            if (!isAvailable || plan.strokes.any { controller.controlsCover(it.point.x, it.point.y) }) return false
+            if (!isAvailable) return false
+            if (plan.strokes.any { controller.controlsCover(it.point.x, it.point.y) }) {
+                return rejectControl("playback", "keys-covered", coveredKeysHint)
+            }
             val (width, height) = screenSize()
             if (plan.viewportWidthPx != width || plan.viewportHeightPx != height) return false
             return AndroidTouchDispatcher.dispatch(plan, onResult)
@@ -112,7 +117,10 @@ internal class GamePlaybackControls(private val service: PianoAccessibilityServi
             listOf(OverlaySongChoice(null, "内置 · $builtInTitle", library.selectedId == null)) +
                 library.scores.map { OverlaySongChoice(it.id, it.title, it.id == library.selectedId, it.isFavorite) }
         },
-        saveSelection = { ImportedScoreStore.select(service, it) },
+        saveSelection = { id ->
+            val selected = currentScore()
+            if (selected == null || selected.id != id) ImportedScoreStore.select(service, id)
+        },
         onChanged = { controller.updateControls(snapshot()) },
         showMessage = { text ->
             val reason = when (text) {
@@ -126,23 +134,30 @@ internal class GamePlaybackControls(private val service: PianoAccessibilityServi
     )
 
     private val practice = GamePractice(
-        scope, controller, targetIsCurrent = { currentGame() == it && !OverlayService.editGate.blocksPlayback },
+        scope, controller, targetIsCurrent = { controlsGame() == it && !OverlayService.editGate.blocksPlayback },
         onChanged = { controller.updateControls(snapshot()) },
-        message = ::message
+        message = { text -> controlFailure(text) },
+        onUnavailable = { reason -> OverlayDiagnostics.record(service, "practice.unavailable reason=$reason") }
     )
 
     init {
         scope.launch {
             ImportedScoreStore.revision.collectLatest { revision ->
-                loadedScore = null
                 scoreLoadError = false
                 controller.updateControls(snapshot())
                 try {
                     val selection = ImportedScoreStore.selectedWithId(service)
                     discardStartPositionForOtherScore(selection?.id)
                     if (playingScoreName != null && playingScoreId != selection?.id) {
+                        pending?.cancel()
+                        armed = null
+                        pendingHistory = null
                         playingScoreName = null
-                        onStop()
+                        playingScoreId = null
+                        if (playbackActive()) {
+                            engine.stop()
+                            engine.state.first { !it.inFlight && it.state != PlaybackState.STOPPING }
+                        }
                     }
                     loadedScore = LoadedScore(
                         selection?.parsed?.score ?: BuiltInScore.load(service),
@@ -252,20 +267,31 @@ internal class GamePlaybackControls(private val service: PianoAccessibilityServi
 
     override fun onStart() {
         controlIssue = null
-        if (!opened || editing != null || songPicker.isOpen || practice.isOpen || pending?.isActive == true || engine.state.value.inFlight ||
-            engine.state.value.state in setOf(PlaybackState.PLAYING, PlaybackState.PAUSED, PlaybackState.PREPARING)) return
-        val target = currentGame() ?: return message("请在光遇界面点击悬浮窗开始")
-        if (OverlayService.editGate.blocksPlayback) return message("请先退出校准")
+        OverlayDiagnostics.record(service, "start.request")
+        if (editing != null || OverlayService.editGate.blocksPlayback) {
+            return controlFailure("请先退出校准")
+        }
+        if (!opened || songPicker.isOpen || practice.isOpen || pending?.isActive == true || playbackActive()) {
+            return controlFailure("悬浮窗正在处理，请稍后再开始")
+        }
+        val target = currentGame() ?: return controlFailure("请回到光遇乐器界面再开始")
         val selection = currentScore()
-            ?: return message(if (scoreLoadError) "无法读取当前琴谱,请重新导入" else "正在读取当前琴谱")
+            ?: return controlFailure(if (scoreLoadError) "无法读取当前琴谱" else "正在切换琴谱，请稍候")
         pending = scope.launch {
-            val layout = loadGameKeyLayout(target) ?: return@launch
-            if (target != currentGame() || !opened || editing != null) return@launch
-            if (layout.points.any { controller.controlsCover(it.x, it.y) }) {
-                message("请将悬浮面板拖离琴键后再开始")
+            val layout = loadGameKeyLayout(target, "start") ?: return@launch
+            if (!opened) return@launch
+            if (target != currentGame() || editing != null) {
+                rejectControl("start", "focus-changed", "光遇窗口已变化，请重新点开始")
                 return@launch
             }
-            if (selection.revision != ImportedScoreStore.revision.value) return@launch
+            if (layout.points.any { controller.controlsCover(it.x, it.y) }) {
+                rejectControl("start", "keys-covered", coveredKeysHint)
+                return@launch
+            }
+            if (selection.revision != ImportedScoreStore.revision.value) {
+                rejectControl("start", "score-changed", "琴谱已变化，请重新点开始")
+                return@launch
+            }
             playingScoreName = selection.score.name
             playingScoreId = selection.id
             armed = target
@@ -284,7 +310,7 @@ internal class GamePlaybackControls(private val service: PianoAccessibilityServi
     override fun onOpenSongPicker() {
         OverlayDiagnostics.record(service, "picker.click")
         if (!opened || editing != null || songPicker.isOpen || practice.isOpen || pending?.isActive == true ||
-            playbackActive() || OverlayService.editGate.blocksPlayback) {
+            !canPickSongDuringPlayback() || switchingSong() || OverlayService.editGate.blocksPlayback) {
             OverlayDiagnostics.record(service, "picker.rejected reason=overlay-busy")
             return
         }
@@ -293,47 +319,94 @@ internal class GamePlaybackControls(private val service: PianoAccessibilityServi
     }
 
     override fun onSelectSong(id: String?) {
-        if (practice.isOpen || pending?.isActive == true || playbackActive() || OverlayService.editGate.blocksPlayback) return
+        if (practice.isOpen || pending?.isActive == true || !canPickSongDuringPlayback() ||
+            OverlayService.editGate.blocksPlayback) return
         songPicker.choose(id)
     }
 
     override fun onDismissSongPicker() = songPicker.dismiss()
 
     override fun onOpenPractice() {
-        if (!opened || editing != null || songPicker.isOpen || practice.isOpen ||
-            playbackActive() || pending?.isActive == true || OverlayService.editGate.blocksPlayback) return
-        val target = currentGame() ?: return message("请在光遇界面打开跟练")
-        val selection = currentScore() ?: return message("正在读取当前琴谱")
+        OverlayDiagnostics.record(service, "practice.request")
+        if (!opened || songPicker.isOpen || practice.isOpen) return
+        if (editing != null || OverlayService.editGate.blocksPlayback) {
+            return controlFailure("请先退出校准")
+        }
+        if (pending?.isActive == true || switchingSong()) {
+            rejectControl("practice", "busy", "正在处理，请稍后再点跟练")
+            return
+        }
+        val target = gameForControlClick() ?: return
+        val selection = currentScore() ?: return controlFailure(
+            if (scoreLoadError) "无法读取当前琴谱" else "正在读取当前琴谱"
+        )
         pending = scope.launch {
-            val layout = loadGameKeyLayout(target) ?: return@launch
-            if (opened && editing == null && !songPicker.isOpen && !playbackActive() &&
-                selection.revision == ImportedScoreStore.revision.value) {
+            val layout = loadGameKeyLayout(target, "practice") ?: return@launch
+            fun canSwitchToPractice(): Boolean =
+                opened && editing == null && !OverlayService.editGate.blocksPlayback &&
+                    !songPicker.isOpen && controlsGame() == target &&
+                    selection.revision == ImportedScoreStore.revision.value
+
+            if (!canSwitchToPractice()) {
+                if (opened) rejectPracticeTransition(target)
+                return@launch
+            }
+            if (playbackActive()) {
+                armed = null
+                pendingHistory = null
+                if (!engine.stop()) {
+                    rejectControl("practice", "stop-failed", "演奏尚未停止，请重试跟练")
+                    return@launch
+                }
+                engine.state.first { !it.inFlight && it.state != PlaybackState.STOPPING }
+            }
+            if (canSwitchToPractice()) {
+                controlIssue = null
                 practice.open(target, selection.score, layout)
+                OverlayDiagnostics.record(service, "practice.open success=${practice.isOpen}")
+                if (!practice.isOpen) rejectPracticeTransition(target)
+            } else if (opened) {
+                rejectPracticeTransition(target)
             }
         }
     }
 
-    private suspend fun loadGameKeyLayout(target: PianoAccessibilityService.WindowIdentity): KeyLayout? {
+    private fun rejectPracticeTransition(target: PianoAccessibilityService.WindowIdentity) {
+        if (controlsGame() != target) {
+            rejectControl("practice", "focus-changed", "光遇窗口已变化，请重新点跟练")
+        } else {
+            rejectControl("practice", "score-or-panel-changed", "琴谱或面板状态已变化，请重新点跟练")
+        }
+    }
+
+    private suspend fun loadGameKeyLayout(target: PianoAccessibilityService.WindowIdentity, action: String): KeyLayout? {
         val state = repository.readState.first()
         val profile = state.profiles.find { it.id == profileId(target) }
         if (profile == null) {
-            message(state.fatalError ?: "请先为当前光遇版本校准")
+            rejectControl(action, "calibration-missing", state.fatalError ?: "请先为当前光遇版本校准")
             return null
         }
         val (width, height) = screenSize()
         return try {
             CalibrationMapper.toKeyLayout(profile, width, height, orientation())
         } catch (error: CalibrationMappingException) {
-            message(error.message ?: "屏幕已变化,请重新校准")
+            rejectControl(action, "calibration-invalid", error.message ?: "屏幕已变化，请重新校准")
             null
         }
     }
 
-    override fun onPracticeAction() = practice.action()
+    override fun onPracticeAction() {
+        controlIssue = null
+        controller.updateControls(snapshot())
+        practice.action()
+    }
     override fun onPracticeSpeed() = practice.speed()
     override fun onPracticeToggleLoop() = practice.toggleLoop()
     override fun onPracticeRange(edge: OverlayRangeEdge, progress: Int) = practice.setRange(edge, progress)
-    override fun onExitPractice() = practice.close()
+    override fun onExitPractice() {
+        controlIssue = null
+        practice.close()
+    }
 
     override fun onSeek(positionMs: Long) {
         val selection = currentScore() ?: return
@@ -361,14 +434,12 @@ internal class GamePlaybackControls(private val service: PianoAccessibilityServi
         return true
     }
 
-    // 悬浮窗精修(用户要求2026-11-29):Logo承担单击=开始/暂停。未开始过(READY/COMPLETED
-    // 以外的空闲态)时等价于 onStart;已经在播放或暂停时等价于 onPauseOrResume。
     override fun onLogoTap() {
-        val state = engine.state.value.state
-        if (state == PlaybackState.PLAYING || state == PlaybackState.PAUSED) {
-            onPauseOrResume()
-        } else {
-            onStart()
+        if (switchingSong() || songPicker.isOpen || practice.isOpen) return
+        when (engine.state.value.state.overlayPlaybackAction()) {
+            OverlayPlaybackAction.START -> onStart()
+            OverlayPlaybackAction.PAUSE, OverlayPlaybackAction.RESUME -> onPauseOrResume()
+            null -> Unit
         }
     }
 
@@ -400,11 +471,19 @@ internal class GamePlaybackControls(private val service: PianoAccessibilityServi
     override fun onCalibration() {
         OverlayDiagnostics.record(service, "calibration.click")
         val target = gameForControlClick() ?: return
-        if (songPicker.isOpen || practice.isOpen || pending?.isActive == true || editing != null || engine.state.value.inFlight ||
-            engine.state.value.state in setOf(PlaybackState.PLAYING, PlaybackState.PAUSED,
-                PlaybackState.PREPARING, PlaybackState.PAUSING, PlaybackState.STOPPING)) {
+        if (playbackActive()) {
+            val action = engine.state.value.state.overlayPlaybackAction()
+            val hint = when (action) {
+                OverlayPlaybackAction.PAUSE, OverlayPlaybackAction.RESUME ->
+                    "请长按「${action.label}」停止演奏，再点校准"
+                else -> "演奏正在切换状态，请等它停止后再校准"
+            }
+            OverlayDiagnostics.record(service, "calibration.rejected reason=playback-active")
+            return controlFailure(hint)
+        }
+        if (songPicker.isOpen || practice.isOpen || pending?.isActive == true || editing != null || switchingSong()) {
             OverlayDiagnostics.record(service, "calibration.rejected reason=overlay-busy")
-            return controlFailure("请先停止演奏")
+            return controlFailure("请先退出当前面板，或等操作完成后再校准")
         }
         if (OverlayService.editGate.blocksPlayback) {
             OverlayDiagnostics.record(service, "calibration.rejected reason=edit-in-progress")
@@ -506,6 +585,12 @@ internal class GamePlaybackControls(private val service: PianoAccessibilityServi
         )
     }
 
+    private fun canPickSongDuringPlayback(): Boolean =
+        engine.state.value.let { it.state.allowsSongPicker(it.inFlight) }
+
+    private fun switchingSong(): Boolean = songPicker.isChoosing ||
+        (loadedScore != null && currentScore() == null && !scoreLoadError)
+
     private fun currentScore(): LoadedScore? =
         loadedScore?.takeIf { it.revision == ImportedScoreStore.revision.value }
 
@@ -514,6 +599,7 @@ internal class GamePlaybackControls(private val service: PianoAccessibilityServi
         val active = playbackActive()
         val selection = currentScore()
         val ready = selection != null
+        val switching = switchingSong()
         val matchingPlayback = ready && playingScoreName != null && playingScoreId == selection?.id &&
             state.state !in setOf(PlaybackState.IDLE, PlaybackState.ERROR)
         val start = startPosition.value?.takeIf { ready && it.scoreId == selection?.id }
@@ -531,13 +617,14 @@ internal class GamePlaybackControls(private val service: PianoAccessibilityServi
             speed = speed,
             playbackState = state.state,
             minimized = minimized,
-            canStart = ready && !active && !songPicker.isOpen && !practice.isOpen,
+            canStart = ready && !switching && !active && !songPicker.isOpen && !practice.isOpen,
             statusMessage = state.failure?.message ?: state.trimmedNotes.takeIf { it > 0 }?.let {
                 "和弦触点超限,已省略 $it 个低力度音"
             },
-            canPickSong = !active && !songPicker.isOpen && !practice.isOpen && editing == null,
+            canPickSong = canPickSongDuringPlayback() && !switching &&
+                !songPicker.isOpen && !practice.isOpen && editing == null,
             songPicker = songPicker.choices?.let { OverlaySongPickerSnapshot(it, songPicker.isChoosing) },
-            canOpenPractice = ready && !active && !songPicker.isOpen && !practice.isOpen && editing == null,
+            canOpenPractice = ready && !switching && !songPicker.isOpen && !practice.isOpen && editing == null,
             practice = practice.snapshot,
             controlMessage = controlIssue,
             canSeek = selection != null && selection.score.durationMs > 0 && !songPicker.isOpen &&
@@ -545,7 +632,8 @@ internal class GamePlaybackControls(private val service: PianoAccessibilityServi
                 state.state !in setOf(PlaybackState.PREPARING, PlaybackState.STOPPING),
             scoreId = selection?.id,
             scoreReady = ready,
-            hasPlaybackPosition = matchingPlayback
+            hasPlaybackPosition = matchingPlayback,
+            switchingSong = switching
         ).also { _shared.value = it }
     }
 
@@ -565,6 +653,12 @@ internal class GamePlaybackControls(private val service: PianoAccessibilityServi
             windows.defaultDisplay.getRealMetrics(metrics)
             metrics.widthPixels to metrics.heightPixels
         }
+
+    private fun rejectControl(action: String, reason: String, text: String): Boolean {
+        OverlayDiagnostics.record(service, "$action.rejected reason=$reason")
+        controlFailure(text)
+        return false
+    }
 
     private fun controlFailure(text: String) {
         controlIssue = text

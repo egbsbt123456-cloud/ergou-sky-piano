@@ -93,7 +93,7 @@ internal class OverlayControlsView(
     private var seekCancelledBySystem = false
     private var lastPositionMs = 0L
     private var lastSeekScoreId: String? = null
-    private val stopButton = Button(context)
+    private val playbackActionButton = Button(context)
     private val speedButton = Button(context)
     private val calibrationButton = Button(context)
     private val minimizeButton = Button(context)
@@ -105,6 +105,7 @@ internal class OverlayControlsView(
     private val practicePanel = OverlayPracticePanel(context, callbacks)
     private val songPickerPanel = LinearLayout(context)
     private val songList = ListView(context)
+    private val songSwitchStatus = TextView(context)
     private val songSearch = EditText(context)
     private val favoritesOnly = ToggleButton(context)
     private val emptySongs = TextView(context)
@@ -117,7 +118,6 @@ internal class OverlayControlsView(
     // 必须显式写出被忽略的参数占位符 `_, _ ->` 才能匹配 (Float, Float) -> Unit。
     var onDragged: (dxPx: Float, dyPx: Float) -> Unit = { _, _ -> }
     var onSongSearchRequested: () -> Unit = {}
-    private var searchInputPending = false
     var onPanelSizeChanged: (OverlayPanelSize) -> Unit = {}
     var panelSize = OverlayPanelSize.SMALL
         set(value) {
@@ -127,6 +127,7 @@ internal class OverlayControlsView(
         }
     private data class LayoutState(val game: Boolean, val panel: OverlayPanel, val size: OverlayPanelSize)
     private var appliedLayout: LayoutState? = null
+    private var searchInputPending = false
 
     // dragHandle(歌名/进度文字区域)的拖拽增量计算状态,必须是实例字段——放在触摸回调的
     // 局部变量里会在每次 ACTION_DOWN/MOVE 回调间被重置,导致增量永远算不出来。
@@ -348,9 +349,16 @@ internal class OverlayControlsView(
         })
         expandedContent.addView(seekBar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(4) })
 
-        // 悬浮窗精修:开始/暂停已经交给Logo承担(单击),按钮组里不再重复放这两个按钮。
-        stopButton.text = "停止"
-        stopButton.setOnClickListener { callbacks.onStop() }
+        playbackActionButton.text = "开始"
+        playbackActionButton.setOnClickListener {
+            if (appliedLayout?.game == true) callbacks.onLogoTap() else callbacks.onStop()
+        }
+        playbackActionButton.setOnLongClickListener {
+            if (appliedLayout?.game != true) return@setOnLongClickListener false
+            callbacks.onStop()
+            true
+        }
+        playbackActionButton.isLongClickable = false
         speedButton.text = "倍速"
         speedButton.setOnClickListener { callbacks.onCycleSpeed() }
         calibrationButton.text = "校准"
@@ -367,7 +375,7 @@ internal class OverlayControlsView(
             panelSize = panelSize.next()
             onPanelSizeChanged(panelSize)
         }
-        listOf(stopButton, speedButton, calibrationButton, minimizeButton, closeButton, pickSongButton, practiceButton, sizeButton)
+        listOf(playbackActionButton, speedButton, calibrationButton, minimizeButton, closeButton, pickSongButton, practiceButton, sizeButton)
             .forEach { styleButton(it) }
         playbackButtons.orientation = VERTICAL
 
@@ -432,6 +440,9 @@ internal class OverlayControlsView(
             setTextColor(textSecondary)
             setPadding(dp(12), dp(8), dp(12), dp(8))
         }
+        songSwitchStatus.text = "正在切换"
+        songSwitchStatus.setTextColor(textSecondary)
+        songPickerPanel.addView(songSwitchStatus, LayoutParams(pickerWidth, LayoutParams.WRAP_CONTENT))
         songPickerPanel.addView(emptySongs, LayoutParams(pickerWidth, LayoutParams.WRAP_CONTENT))
         songPickerPanel.addView(songList, LayoutParams(pickerWidth, dp(128)))
         songList.setOnItemClickListener { _, _, position, _ ->
@@ -454,27 +465,37 @@ internal class OverlayControlsView(
         appliedLayout = layout
 
         val compact = game && panel == OverlayPanel.PLAYBACK
+        val compactPractice = game && panel == OverlayPanel.PRACTICE
+        val compactCard = compact || compactPractice
         val minimized = panel == OverlayPanel.MINIMIZED
-        val horizontal = if (minimized) 0 else if (compact) dp(6) else dp(10)
-        val vertical = if (minimized) 0 else if (compact) dp(5) else dp(8)
+        val horizontal = if (minimized) 0 else if (compactCard) dp(6) else dp(10)
+        val vertical = if (minimized) 0 else if (compactCard) dp(5) else dp(8)
         fullPanel.layoutParams = fullPanel.layoutParams.apply {
-            width = if (compact) dp(panelSize.widthDp) else LayoutParams.WRAP_CONTENT
+            width = when {
+                compact -> dp(panelSize.widthDp)
+                compactPractice -> dp(OverlayPracticePanel.WIDTH_DP + 12)
+                else -> LayoutParams.WRAP_CONTENT
+            }
         }
         fullPanel.background = if (minimized) null else cardBackground()
         fullPanel.elevation = if (minimized) 0f else dp(6).toFloat()
         fullPanel.setPadding(horizontal, vertical, horizontal, vertical)
-        expandedContent.setPadding(0, dp(if (compact) 3 else 8), 0, 0)
+        expandedContent.setPadding(0, dp(if (compactCard) 3 else 8), 0, 0)
 
-        val logoSize = if (compact) panelSize.logoDp else 52
+        val logoSize = when {
+            compact -> panelSize.logoDp
+            compactPractice -> 32
+            else -> 52
+        }
         resizeSquare(logoContainer, logoSize)
         resizeSquare(logoRing, logoSize)
         resizeSquare(logoImage, logoSize - 8)
-        resizeSquare(logoGlyph, if (compact) minOf(22, logoSize / 2) else 22)
-        songText.textSize = if (compact) panelSize.textSp + 1 else 14f
+        resizeSquare(logoGlyph, if (compactCard) minOf(22, logoSize / 2) else 22)
+        songText.textSize = if (compact) panelSize.textSp + 1 else if (compactPractice) 12f else 14f
         songText.ellipsize = TextUtils.TruncateAt.END
         progressText.textSize = if (compact) panelSize.textSp else 12f
-        progressText.maxLines = if (compact) 2 else Int.MAX_VALUE
-        progressText.ellipsize = if (compact) TextUtils.TruncateAt.END else null
+        progressText.maxLines = if (compactCard) 2 else Int.MAX_VALUE
+        progressText.ellipsize = if (compactCard) TextUtils.TruncateAt.END else null
         seekBar.layoutParams = seekBar.layoutParams.apply {
             height = if (compact) dp(panelSize.seekDp) else LayoutParams.WRAP_CONTENT
         }
@@ -493,9 +514,9 @@ internal class OverlayControlsView(
             (playbackButtons.getChildAt(index) as LinearLayout).removeAllViews()
         }
         playbackButtons.removeAllViews()
-        val buttons = if (game) listOf(pickSongButton, stopButton, speedButton, sizeButton,
+        val buttons = if (game) listOf(pickSongButton, playbackActionButton, speedButton, sizeButton,
             calibrationButton, practiceButton, minimizeButton, closeButton)
-        else listOf(stopButton, speedButton, calibrationButton, minimizeButton, closeButton)
+        else listOf(playbackActionButton, speedButton, calibrationButton, minimizeButton, closeButton)
         val rows = buttons.chunked(if (game) 4 else 3)
         rows.forEachIndexed { index, row ->
             val line = LinearLayout(context).apply {
@@ -545,13 +566,21 @@ internal class OverlayControlsView(
 
         val practice = snapshot.practice
         seekBar.visibility = if (snapshot.panel == OverlayPanel.PLAYBACK) View.VISIBLE else View.GONE
-        progressText.text = practice?.status ?: snapshot.controlMessage ?: String.format(
+        progressText.text = snapshot.songSwitchLabel ?: snapshot.controlMessage ?: practice?.status ?: String.format(
             Locale.getDefault(), "%d/%dms · %.1fx", snapshot.positionMs, snapshot.totalMs, snapshot.speed
         )
         if (practice == null && snapshot.controlMessage == null) snapshot.statusMessage?.let { progressText.append("\n$it") }
         playbackButtons.visibility = if (practice == null) View.VISIBLE else View.GONE
         practicePanel.visibility = if (practice != null) View.VISIBLE else View.GONE
         if (practice != null) practicePanel.render(practice)
+        val action = snapshot.playbackState.overlayPlaybackAction()
+        val canStop = game && !snapshot.switchingSong && (action == OverlayPlaybackAction.PAUSE || action == OverlayPlaybackAction.RESUME)
+        val actionLabel = snapshot.playbackButtonLabel
+        if (playbackActionButton.text != actionLabel) playbackActionButton.text = actionLabel
+        playbackActionButton.isEnabled = !snapshot.switchingSong && (!game || canStop ||
+            (action == OverlayPlaybackAction.START && snapshot.canStart))
+        playbackActionButton.isLongClickable = canStop
+        playbackActionButton.contentDescription = if (canStop) "$actionLabel，长按停止演奏" else actionLabel
         practiceButton.visibility = if (game) View.VISIBLE else View.GONE
         practiceButton.isEnabled = snapshot.canOpenPractice
         speedButton.text = String.format(Locale.getDefault(), "%.1fx", snapshot.speed)
@@ -577,6 +606,7 @@ internal class OverlayControlsView(
             songChoices = picker?.choices.orEmpty()
             refreshSongs()
         }
+        songSwitchStatus.visibility = if (picker?.isChoosing == true) View.VISIBLE else View.GONE
         val canChoose = picker?.isChoosing != true
         songList.isEnabled = canChoose
         songSearch.isEnabled = canChoose

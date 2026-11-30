@@ -29,6 +29,33 @@ class OverlayControlsContractTest {
         ).panel)
     }
 
+    @Test fun playbackButtonSwitchesBetweenStartPauseAndResume() {
+        assertEquals(OverlayPlaybackAction.START, PlaybackState.IDLE.overlayPlaybackAction())
+        assertEquals(OverlayPlaybackAction.START, PlaybackState.COMPLETED.overlayPlaybackAction())
+        assertEquals(OverlayPlaybackAction.START, PlaybackState.ERROR.overlayPlaybackAction())
+        assertEquals(OverlayPlaybackAction.PAUSE, PlaybackState.PLAYING.overlayPlaybackAction())
+        assertEquals(OverlayPlaybackAction.RESUME, PlaybackState.PAUSED.overlayPlaybackAction())
+        assertEquals(null, PlaybackState.PREPARING.overlayPlaybackAction())
+        assertEquals(null, PlaybackState.PAUSING.overlayPlaybackAction())
+        assertEquals(null, PlaybackState.STOPPING.overlayPlaybackAction())
+    }
+
+    @Test fun pausedPlaybackCanPickOnlyAfterTheLastGestureReturns() {
+        assertEquals(true, PlaybackState.PAUSED.allowsSongPicker(inFlight = false))
+        assertEquals(false, PlaybackState.PAUSED.allowsSongPicker(inFlight = true))
+        assertEquals(false, PlaybackState.PLAYING.allowsSongPicker(inFlight = false))
+        assertEquals(false, PlaybackState.STOPPING.allowsSongPicker(inFlight = false))
+    }
+
+    @Test fun changingSongAndWaitingForReadinessHaveDistinctLabels() {
+        val switching = controls.copy(switchingSong = true, canStart = false)
+        assertEquals("正在切换", switching.songSwitchLabel)
+        assertEquals("稍候", switching.playbackButtonLabel)
+        assertEquals(null, controls.songSwitchLabel)
+        assertEquals("稍候", controls.copy(canStart = false).playbackButtonLabel)
+        assertEquals("开始", controls.playbackButtonLabel)
+    }
+
     @Test fun emptyOrBusyPickerRemainsTheActivePanelUntilClosed() {
         assertEquals(OverlayPanel.SONG_PICKER, controls.copy(songPicker = picker).panel)
         val busy = controls.copy(songPicker = picker.copy(isChoosing = true))

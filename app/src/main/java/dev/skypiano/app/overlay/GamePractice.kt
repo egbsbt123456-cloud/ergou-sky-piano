@@ -20,7 +20,8 @@ internal class GamePractice(
     private val controller: OverlayWindowController,
     private val targetIsCurrent: (WindowIdentity) -> Boolean,
     private val onChanged: () -> Unit,
-    private val message: (String) -> Unit
+    private val message: (String) -> Unit,
+    private val onUnavailable: (String) -> Unit
 ) {
     private class Run(
         val target: WindowIdentity,
@@ -84,6 +85,7 @@ internal class GamePractice(
                 if (now - lastFocusCheck >= 250) {
                     lastFocusCheck = now
                     if (!targetIsCurrent(active.target) || !controller.isControlsShown) {
+                        onUnavailable("focus-or-panel-lost")
                         close()
                         return@launch
                     }
@@ -96,12 +98,19 @@ internal class GamePractice(
 
     fun windowChanged() {
         val active = run ?: return
-        if (!targetIsCurrent(active.target)) close()
+        if (!targetIsCurrent(active.target)) {
+            onUnavailable("window-changed")
+            close()
+        }
     }
 
     fun action() {
         val active = run ?: return
-        if (!targetIsCurrent(active.target)) return close()
+        if (!targetIsCurrent(active.target)) {
+            onUnavailable("action-focus-changed")
+            close()
+            return message("光遇窗口已变化，请重新打开跟练")
+        }
         when (active.frame.phase) {
             PracticePhase.COUNTDOWN, PracticePhase.PLAYING -> active.session.pause()
             PracticePhase.PAUSED -> {
@@ -112,6 +121,7 @@ internal class GamePractice(
                 if (active.loop && !active.validLoop) return
                 if (covered(active)) return
                 if (!controller.showPracticeGuide(active.layout)) {
+                    onUnavailable("guide-show-failed")
                     return message(controller.lastError ?: "无法显示跟练提示")
                 }
                 active.session.start(if (active.loop) active.startMs..active.endMs else null)
@@ -166,7 +176,8 @@ internal class GamePractice(
 
     private fun covered(active: Run): Boolean {
         if (active.layout.points.none { controller.controlsCover(it.x, it.y) }) return false
-        message("请拖动悬浮窗顶部，让开琴键后再跟练")
+        onUnavailable("keys-covered")
+        message("请拖动悬浮窗，让开琴键后再跟练")
         return true
     }
 

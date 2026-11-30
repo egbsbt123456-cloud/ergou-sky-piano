@@ -9,6 +9,8 @@ import android.widget.SeekBar
 import android.widget.TextView
 
 internal class OverlayPracticePanel(context: Context, callbacks: PlaybackOverlayCallbacks) : LinearLayout(context) {
+    companion object { const val WIDTH_DP = 152 }
+
     private val action = button(callbacks::onPracticeAction)
     private val speed = button(callbacks::onPracticeSpeed)
     private val exit = button(callbacks::onExitPractice).apply { text = "退出" }
@@ -22,19 +24,19 @@ internal class OverlayPracticePanel(context: Context, callbacks: PlaybackOverlay
 
     init {
         orientation = VERTICAL
-        val width = (192 * resources.displayMetrics.density).toInt()
+        val width = dp(WIDTH_DP)
         addView(LinearLayout(context).apply {
-            listOf(action, speed, exit).forEach { addView(it, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)) }
+            listOf(action, speed, exit).forEach { addView(it, LayoutParams(0, dp(36), 1f)) }
         }, LayoutParams(width, LayoutParams.WRAP_CONTENT))
         options.orientation = VERTICAL
         options.addView(LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(loop, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+            addView(loop, LayoutParams(LayoutParams.WRAP_CONTENT, dp(36)))
             addView(range)
         })
         rangeRow.orientation = VERTICAL
-        rangeRow.addView(from)
-        rangeRow.addView(until)
+        rangeRow.addView(from, LayoutParams(LayoutParams.MATCH_PARENT, dp(28)))
+        rangeRow.addView(until, LayoutParams(LayoutParams.MATCH_PARENT, dp(28)))
         options.addView(rangeRow)
         addView(options, LayoutParams(width, LayoutParams.WRAP_CONTENT))
     }
@@ -54,10 +56,14 @@ internal class OverlayPracticePanel(context: Context, callbacks: PlaybackOverlay
         until.progress = snapshot.until
     }
 
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
     private fun button(click: () -> Unit) = Button(context).apply {
         minWidth = 0
         minimumWidth = 0
-        setPadding(0, paddingTop, 0, paddingBottom)
+        minHeight = 0
+        minimumHeight = 0
+        setPadding(0, 0, 0, 0)
         textSize = 12f
         setOnClickListener { click() }
     }

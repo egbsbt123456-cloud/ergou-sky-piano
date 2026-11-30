@@ -27,6 +27,20 @@ interface PlaybackOverlayCallbacks {
     fun onLogoTap() {}
 }
 
+internal enum class OverlayPlaybackAction(val label: String) {
+    START("开始"), PAUSE("暂停"), RESUME("继续"),
+}
+
+internal fun PlaybackState.overlayPlaybackAction(): OverlayPlaybackAction? = when (this) {
+    PlaybackState.IDLE, PlaybackState.COMPLETED, PlaybackState.ERROR -> OverlayPlaybackAction.START
+    PlaybackState.PLAYING -> OverlayPlaybackAction.PAUSE
+    PlaybackState.PAUSED -> OverlayPlaybackAction.RESUME
+    PlaybackState.PREPARING, PlaybackState.PAUSING, PlaybackState.STOPPING -> null
+}
+
+internal fun PlaybackState.allowsSongPicker(inFlight: Boolean): Boolean =
+    !inFlight && (this == PlaybackState.PAUSED || overlayPlaybackAction() == OverlayPlaybackAction.START)
+
 enum class OverlayControlsMode { GAME, TOUCH_TEST }
 
 enum class OverlayPanel { PLAYBACK, PRACTICE, SONG_PICKER, MINIMIZED }
@@ -72,8 +86,17 @@ data class OverlayControlsSnapshot(
     val canSeek: Boolean = false,
     val scoreId: String? = null,
     val scoreReady: Boolean = false,
-    val hasPlaybackPosition: Boolean = false
+    val hasPlaybackPosition: Boolean = false,
+    val switchingSong: Boolean = false
 ) {
+    internal val songSwitchLabel: String? get() = "正在切换".takeIf { switchingSong }
+
+    internal val playbackButtonLabel: String
+        get() = if (switchingSong) "稍候"
+        else if (mode == OverlayControlsMode.GAME) playbackState.overlayPlaybackAction()?.label
+            ?.takeUnless { it == "开始" && !canStart } ?: "稍候"
+        else "停止"
+
     val panel: OverlayPanel
         get() = when {
             minimized -> OverlayPanel.MINIMIZED

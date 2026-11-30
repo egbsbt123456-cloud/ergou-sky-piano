@@ -9,9 +9,9 @@ internal enum class OverlayPanelSize(
     val seekDp: Int,
     val textSp: Float
 ) {
-    SMALL("小窗", 192, 36, 36, 24, 12f),
-    MEDIUM("中窗", 224, 44, 40, 28, 13f),
-    LARGE("大窗", 256, 52, 44, 32, 14f);
+    SMALL("小窗", 184, 34, 34, 22, 12f),
+    MEDIUM("中窗", 210, 40, 37, 25, 13f),
+    LARGE("大窗", 234, 46, 40, 28, 14f);
 
     fun next(): OverlayPanelSize = entries[(ordinal + 1) % entries.size]
 
