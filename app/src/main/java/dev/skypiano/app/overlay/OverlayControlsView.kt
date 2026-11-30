@@ -100,6 +100,7 @@ internal class OverlayControlsView(
     private val closeButton = Button(context)
     private val pickSongButton = Button(context)
     private val practiceButton = Button(context)
+    private val sizeButton = Button(context)
     private val playbackButtons = LinearLayout(context)
     private val practicePanel = OverlayPracticePanel(context, callbacks)
     private val songPickerPanel = LinearLayout(context)
@@ -115,6 +116,17 @@ internal class OverlayControlsView(
     // 注意:裸的 `{}` 作为多参数函数类型的初始值会被 Kotlin 推断成零参数的 Function0<Unit>,
     // 必须显式写出被忽略的参数占位符 `_, _ ->` 才能匹配 (Float, Float) -> Unit。
     var onDragged: (dxPx: Float, dyPx: Float) -> Unit = { _, _ -> }
+    var onSongSearchRequested: () -> Unit = {}
+    private var searchInputPending = false
+    var onPanelSizeChanged: (OverlayPanelSize) -> Unit = {}
+    var panelSize = OverlayPanelSize.SMALL
+        set(value) {
+            if (field == value) return
+            field = value
+            appliedLayout?.let { applyPanelLayout(it.game, it.panel) }
+        }
+    private data class LayoutState(val game: Boolean, val panel: OverlayPanel, val size: OverlayPanelSize)
+    private var appliedLayout: LayoutState? = null
 
     // dragHandle(歌名/进度文字区域)的拖拽增量计算状态,必须是实例字段——放在触摸回调的
     // 局部变量里会在每次 ACTION_DOWN/MOVE 回调间被重置,导致增量永远算不出来。
@@ -351,19 +363,13 @@ internal class OverlayControlsView(
         pickSongButton.setOnClickListener { callbacks.onOpenSongPicker() }
         practiceButton.text = "跟练"
         practiceButton.setOnClickListener { callbacks.onOpenPractice() }
-        listOf(stopButton, speedButton, calibrationButton, minimizeButton, closeButton, pickSongButton, practiceButton)
+        sizeButton.setOnClickListener {
+            panelSize = panelSize.next()
+            onPanelSizeChanged(panelSize)
+        }
+        listOf(stopButton, speedButton, calibrationButton, minimizeButton, closeButton, pickSongButton, practiceButton, sizeButton)
             .forEach { styleButton(it) }
         playbackButtons.orientation = VERTICAL
-        listOf(stopButton, speedButton, calibrationButton, minimizeButton, closeButton, pickSongButton, practiceButton)
-            .chunked(3).forEach { buttons ->
-                val line = LinearLayout(context).apply { orientation = HORIZONTAL; setPadding(0, 0, 0, dp(6)) }
-                buttons.forEach { button ->
-                    val params = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    params.marginEnd = if (button !== buttons.last()) dp(6) else 0
-                    line.addView(button, params)
-                }
-                playbackButtons.addView(line)
-            }
 
         expandedContent.addView(playbackButtons)
         expandedContent.addView(practicePanel)
@@ -390,6 +396,11 @@ internal class OverlayControlsView(
             }
             setPadding(dp(10), dp(6), dp(10), dp(6))
             doAfterTextChanged { refreshSongs() }
+            setOnClickListener {
+                searchInputPending = true
+                onSongSearchRequested()
+                if (hasWindowFocus()) showSongSearchKeyboard()
+            }
             setOnEditorActionListener { _, action, _ ->
                 if (action != EditorInfo.IME_ACTION_SEARCH) false else {
                     finishSearchInput()
@@ -436,21 +447,83 @@ internal class OverlayControlsView(
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+    private fun applyPanelLayout(game: Boolean, panel: OverlayPanel) {
+        val layout = LayoutState(game, panel, panelSize)
+        val previous = appliedLayout
+        if (layout == previous) return
+        appliedLayout = layout
+
+        val compact = game && panel == OverlayPanel.PLAYBACK
+        val minimized = panel == OverlayPanel.MINIMIZED
+        val horizontal = if (minimized) 0 else if (compact) dp(6) else dp(10)
+        val vertical = if (minimized) 0 else if (compact) dp(5) else dp(8)
+        fullPanel.layoutParams = fullPanel.layoutParams.apply {
+            width = if (compact) dp(panelSize.widthDp) else LayoutParams.WRAP_CONTENT
+        }
+        fullPanel.background = if (minimized) null else cardBackground()
+        fullPanel.elevation = if (minimized) 0f else dp(6).toFloat()
+        fullPanel.setPadding(horizontal, vertical, horizontal, vertical)
+        expandedContent.setPadding(0, dp(if (compact) 3 else 8), 0, 0)
+
+        val logoSize = if (compact) panelSize.logoDp else 52
+        resizeSquare(logoContainer, logoSize)
+        resizeSquare(logoRing, logoSize)
+        resizeSquare(logoImage, logoSize - 8)
+        resizeSquare(logoGlyph, if (compact) minOf(22, logoSize / 2) else 22)
+        songText.textSize = if (compact) panelSize.textSp + 1 else 14f
+        songText.ellipsize = TextUtils.TruncateAt.END
+        progressText.textSize = if (compact) panelSize.textSp else 12f
+        progressText.maxLines = if (compact) 2 else Int.MAX_VALUE
+        progressText.ellipsize = if (compact) TextUtils.TruncateAt.END else null
+        seekBar.layoutParams = seekBar.layoutParams.apply {
+            height = if (compact) dp(panelSize.seekDp) else LayoutParams.WRAP_CONTENT
+        }
+        sizeButton.text = panelSize.label
+        sizeButton.contentDescription = "悬浮窗大小，当前${panelSize.label}，点击切换到${panelSize.next().label}"
+
+        if (previous?.game != game || previous.size != panelSize) layoutPlaybackButtons(game)
+    }
+
+    private fun resizeSquare(view: View, sizeDp: Int) {
+        view.layoutParams = view.layoutParams.apply { width = dp(sizeDp); height = dp(sizeDp) }
+    }
+
+    private fun layoutPlaybackButtons(game: Boolean) {
+        for (index in 0 until playbackButtons.childCount) {
+            (playbackButtons.getChildAt(index) as LinearLayout).removeAllViews()
+        }
+        playbackButtons.removeAllViews()
+        val buttons = if (game) listOf(pickSongButton, stopButton, speedButton, sizeButton,
+            calibrationButton, practiceButton, minimizeButton, closeButton)
+        else listOf(stopButton, speedButton, calibrationButton, minimizeButton, closeButton)
+        val rows = buttons.chunked(if (game) 4 else 3)
+        rows.forEachIndexed { index, row ->
+            val line = LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                if (index < rows.lastIndex) setPadding(0, 0, 0, dp(4))
+            }
+            row.forEachIndexed { column, button ->
+                if (game) {
+                    button.minimumWidth = 0
+                    button.minWidth = 0
+                    button.minimumHeight = 0
+                    button.minHeight = 0
+                    button.textSize = panelSize.textSp
+                    button.setPadding(0, 0, 0, 0)
+                    button.setSingleLine()
+                }
+                val height = if (game) dp(panelSize.buttonDp) else LayoutParams.WRAP_CONTENT
+                line.addView(button, LayoutParams(0, height, 1f).apply {
+                    if (column < row.lastIndex) marginEnd = dp(if (game) 4 else 6)
+                })
+            }
+            playbackButtons.addView(line)
+        }
+    }
+
     fun render(snapshot: OverlayControlsSnapshot) {
         val game = snapshot.mode == OverlayControlsMode.GAME
-        if (game && stopButton.layoutParams.width != dp(64)) {
-            listOf(stopButton, speedButton, calibrationButton, minimizeButton, closeButton, pickSongButton, practiceButton).forEach { button ->
-                button.minWidth = 0
-                button.minimumWidth = 0
-                button.layoutParams = button.layoutParams.apply { width = dp(64) }
-                button.setPadding(0, button.paddingTop, 0, button.paddingBottom)
-                button.textSize = 12f
-            }
-            songText.maxWidth = dp(180)
-            songText.maxLines = 2
-            progressText.maxWidth = dp(180)
-            progressText.maxLines = 2
-        }
+        applyPanelLayout(game, snapshot.panel)
         songText.text = snapshot.songName
         // CLAUDE_TASK_MAIN_NAV_AND_SEEK:只在用户没有正在拖动时才用快照刷新进度条,否则实时播放
         // 的位置更新会把手指正在拖动的本地预览"抢回去"。禁用态(canSeek=false)时不可交互。
@@ -515,18 +588,30 @@ internal class OverlayControlsView(
         dragHandle.visibility = if (minimized) View.GONE else View.VISIBLE
         logoRing.visibility = if (minimized) View.GONE else View.VISIBLE
         logoGlyph.visibility = if (minimized) View.GONE else View.VISIBLE
-        fullPanel.background = if (minimized) null else cardBackground()
-        fullPanel.elevation = if (minimized) 0f else dp(6).toFloat()
-        fullPanel.setPadding(
-            if (minimized) 0 else dp(10), if (minimized) 0 else dp(8),
-            if (minimized) 0 else dp(10), if (minimized) 0 else dp(8)
-        )
         fullPanel.visibility = if (pickerVisible) View.GONE else View.VISIBLE
         expandedContent.visibility = if (minimized || pickerVisible) View.GONE else View.VISIBLE
         songPickerPanel.visibility = if (pickerVisible) View.VISIBLE else View.GONE
     }
 
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus && searchInputPending) showSongSearchKeyboard()
+    }
+
+    private fun showSongSearchKeyboard() {
+        if (!pickerVisible || !songSearch.isEnabled) return
+        searchInputPending = false
+        songSearch.requestFocus()
+        songSearch.post {
+            if (pickerVisible && songSearch.hasFocus()) {
+                context.getSystemService(InputMethodManager::class.java)
+                    ?.showSoftInput(songSearch, InputMethodManager.SHOW_IMPLICIT)
+            }
+        }
+    }
+
     fun finishSearchInput() {
+        searchInputPending = false
         if (!songSearch.hasFocus()) return
         context.getSystemService(InputMethodManager::class.java)
             ?.hideSoftInputFromWindow(songSearch.windowToken, 0)

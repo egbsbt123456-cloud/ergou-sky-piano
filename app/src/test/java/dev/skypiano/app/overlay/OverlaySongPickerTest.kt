@@ -46,7 +46,8 @@ class OverlaySongPickerTest {
 
     @Test fun keyboardFocusTransitionKeepsPickerButLeavingGameClosesIt() = runTest {
         var focused: String? = "game"
-        val picker = OverlaySongPicker(backgroundScope, { focused }, { songs }, {}, {}, { fail(it) })
+        val messages = mutableListOf<String>()
+        val picker = OverlaySongPicker(backgroundScope, { focused }, { songs }, {}, {}, { messages += it })
         picker.open("game")
         runCurrent()
 
@@ -63,6 +64,28 @@ class OverlaySongPickerTest {
         picker.windowChanged(focused)
         advanceTimeBy(120)
         runCurrent()
+        assertFalse(picker.isOpen)
+        assertEquals(1, messages.size)
+    }
+
+    @Test fun temporaryMissingFocusAtLoadDoesNotClosePickerOrPermitChoosing() = runTest {
+        var focused: String? = null
+        val saved = mutableListOf<String?>()
+        val picker = OverlaySongPicker(backgroundScope, { focused }, { songs }, { saved += it }, {}, { fail(it) })
+        picker.open("game")
+        runCurrent()
+        assertEquals(songs, picker.choices)
+        picker.choose("a")
+        runCurrent()
+        assertTrue(saved.isEmpty())
+        advanceTimeBy(60)
+        focused = "game"
+        advanceTimeBy(60)
+        runCurrent()
+        assertTrue(picker.isOpen)
+        picker.choose("a")
+        runCurrent()
+        assertEquals(listOf<String?>("a"), saved)
         assertFalse(picker.isOpen)
     }
 

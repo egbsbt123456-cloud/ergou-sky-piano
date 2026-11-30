@@ -116,8 +116,8 @@ internal class GamePlaybackControls(private val service: PianoAccessibilityServi
         onChanged = { controller.updateControls(snapshot()) },
         showMessage = { text ->
             val reason = when (text) {
-                "光遇窗口焦点变化,请重新点选曲" -> "focus-changed"
-                "读取曲库失败,请返回 SkyPiano 检查" -> "library-read-failed"
+                "光遇窗口焦点变化，请重新点选曲" -> "focus-changed"
+                "读取曲库失败，请返回 SkyPiano 检查" -> "library-read-failed"
                 else -> "select-failed"
             }
             OverlayDiagnostics.record(service, "picker.failed reason=$reason")

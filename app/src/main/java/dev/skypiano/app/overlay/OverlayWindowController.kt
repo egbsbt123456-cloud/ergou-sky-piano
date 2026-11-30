@@ -71,7 +71,12 @@ class OverlayWindowController(
             return false
         }
         hideControls()
-        val view = OverlayControlsView(context, callbacks).also { it.render(initial) }
+        val view = OverlayControlsView(context, callbacks).also { view ->
+            view.panelSize = OverlayPanelSize.fromPreference(positionPrefs.getString(KEY_CONTROLS_SIZE, null))
+            view.onPanelSizeChanged = { size -> positionPrefs.edit().putString(KEY_CONTROLS_SIZE, size.name).apply() }
+            view.onSongSearchRequested = { updatePickerInput(true) }
+            view.render(initial)
+        }
         val spec = OverlayWindowSpec.specFor(OverlaySurface.PLAYBACK_CONTROLS)
         val params = buildLayoutParams(spec, width = WindowManager.LayoutParams.WRAP_CONTENT)
         loadSavedControlsPosition()?.let { (savedX, savedY) ->
@@ -90,7 +95,6 @@ class OverlayWindowController(
             windowManager.addView(view, params)
             controlsView = view
             controlsParams = params
-            updatePickerInput(initial.panel == OverlayPanel.SONG_PICKER)
             view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> repositionControls() }
             view.post { repositionControls() }
             lastError = null
@@ -105,7 +109,6 @@ class OverlayWindowController(
         val pickerVisible = snapshot.panel == OverlayPanel.SONG_PICKER
         if (!pickerVisible) updatePickerInput(false)
         controlsView?.render(snapshot)
-        if (pickerVisible) updatePickerInput(true)
     }
 
     private fun updatePickerInput(enabled: Boolean) {
@@ -359,5 +362,6 @@ class OverlayWindowController(
     private companion object {
         const val KEY_CONTROLS_X = "controls_x"
         const val KEY_CONTROLS_Y = "controls_y"
+        const val KEY_CONTROLS_SIZE = "controls_size"
     }
 }

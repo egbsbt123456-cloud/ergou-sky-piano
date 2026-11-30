@@ -37,13 +37,9 @@ internal class OverlaySongPicker<T : Any>(
             try {
                 val loaded = loadChoices()
                 if (session !== active) return@launchOperation
-                if (gameWithPickerFocus() != active.target) {
-                    dismiss()
-                    showMessage("光遇窗口焦点变化，请重新点选曲")
-                    return@launchOperation
-                }
                 active.choices = loaded
                 onChanged()
+                windowChanged(null)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -83,7 +79,10 @@ internal class OverlaySongPicker<T : Any>(
             // Window and keyboard focus notifications arrive on separate queues.
             active.focusCheck = scope.launch {
                 delay(120)
-                if (session === active && gameWithPickerFocus() != active.target) dismiss()
+                if (session === active && gameWithPickerFocus() != active.target) {
+                    dismiss()
+                    showMessage("光遇窗口焦点变化，请重新点选曲")
+                }
             }
         }
     }
