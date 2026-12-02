@@ -16,6 +16,25 @@ class PracticeSessionTest {
     ))
     private val session = PracticeSession(score, MonotonicClock { now * 1_000_000 })
 
+    @Test fun startsAtChosenStepAndContinuesToTheEndWithoutLooping() {
+        assertTrue(session.start(startAtMs = 500))
+        assertEquals(500L, session.frame().positionMs)
+        assertEquals(listOf(7), session.frame().nextKeys)
+        now = 3000
+        assertEquals(listOf(7), session.frame().currentKeys)
+        assertEquals(listOf(13), session.frame().nextKeys)
+        now = 3300
+        assertEquals(listOf(13), session.frame().currentKeys)
+        now = 3400
+        assertEquals(PracticePhase.FINISHED, session.frame().phase)
+    }
+
+    @Test fun startsAtFinalStepAndRejectsPositionsWithNoNotes() {
+        assertFalse(session.start(startAtMs = 801))
+        assertTrue(session.start(startAtMs = 800))
+        assertEquals(listOf(13), session.frame().nextKeys)
+    }
+
     @Test fun countdownRespectsIntroSilenceAndHighlightsChordAndNextNote() {
         assertTrue(session.start())
         assertEquals(3, session.frame().countdownSeconds)

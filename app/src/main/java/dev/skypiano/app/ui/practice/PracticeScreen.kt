@@ -58,12 +58,19 @@ import java.util.Locale
 import kotlin.math.roundToLong
 
 @Composable
-internal fun PracticeScreen(lifecycle: Lifecycle, onBack: () -> Unit, modifier: Modifier = Modifier) {
+internal fun PracticeScreen(
+    lifecycle: Lifecycle,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    sheetScore: MusicScore? = null,
+    startAtMs: Long? = null
+) {
     val context = LocalContext.current
-    var score by remember { mutableStateOf<MusicScore?>(null) }
+    var score by remember(sheetScore) { mutableStateOf(sheetScore) }
     var error by remember { mutableStateOf<String?>(null) }
     BackHandler(onBack = onBack)
-    LaunchedEffect(context) {
+    LaunchedEffect(context, sheetScore) {
+        if (sheetScore != null) return@LaunchedEffect
         try {
             score = ImportedScoreStore.selected(context)?.score ?: BuiltInScore.load(context)
         } catch (cancelled: CancellationException) {
@@ -82,7 +89,7 @@ internal fun PracticeScreen(lifecycle: Lifecycle, onBack: () -> Unit, modifier: 
         }
         val loaded = score
         if (loaded != null) {
-            PracticeContent(loaded, lifecycle)
+            PracticeContent(loaded, lifecycle, startAtMs)
         } else {
             Text(error ?: "正在读取当前琴谱…")
         }
@@ -90,13 +97,17 @@ internal fun PracticeScreen(lifecycle: Lifecycle, onBack: () -> Unit, modifier: 
 }
 
 @Composable
-private fun PracticeContent(score: MusicScore, lifecycle: Lifecycle) {
+private fun PracticeContent(score: MusicScore, lifecycle: Lifecycle, startAtMs: Long?) {
     val context = LocalContext.current
-    val session = remember(score) { PracticeSession(score, SystemClock::elapsedRealtimeNanos) }
+    val session = remember(score, startAtMs) {
+        PracticeSession(score, SystemClock::elapsedRealtimeNanos).apply {
+            if (startAtMs != null) start(startAtMs = startAtMs)
+        }
+    }
     val audio = remember(context) { PracticeKeyAudio(context) }
     var frame by remember(session) { mutableStateOf(session.frame()) }
     var loop by rememberSaveable(score.name, score.durationMs) { mutableStateOf(false) }
-    var from by rememberSaveable(score.name, score.durationMs) { mutableFloatStateOf(0f) }
+    var from by rememberSaveable(score.name, score.durationMs, startAtMs) { mutableFloatStateOf(startAtMs?.toFloat() ?: 0f) }
     var until by rememberSaveable(score.name, score.durationMs) { mutableFloatStateOf(session.durationMs.toFloat()) }
     var speed by rememberSaveable { mutableStateOf(1.0) }
     val running = frame.phase == PracticePhase.COUNTDOWN || frame.phase == PracticePhase.PLAYING
@@ -178,7 +189,7 @@ private fun PracticeContent(score: MusicScore, lifecycle: Lifecycle) {
                     PracticePhase.PAUSED -> session.resume()
                     PracticePhase.READY, PracticePhase.FINISHED -> {
                         session.setSpeed(speed)
-                        session.start(if (loop) startMs..endMs else null)
+                        session.start(if (loop) startMs..endMs else null, startAtMs ?: 0)
                     }
                 }
                 frame = session.frame()

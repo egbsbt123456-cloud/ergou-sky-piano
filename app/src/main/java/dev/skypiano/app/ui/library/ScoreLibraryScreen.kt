@@ -71,6 +71,7 @@ private val sortLabels = mapOf(
 @Composable
 internal fun ScoreLibraryScreen(
     builtInTitle: String,
+    onViewScore: (String?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -206,7 +207,9 @@ internal fun ScoreLibraryScreen(
                 onSelect = {
                     if (!selected) controller.select(null)
                 }
-            )
+            ) {
+                TextButton(enabled = !busy && loadError == null, onClick = { onViewScore(null) }) { Text("看谱") }
+            }
         }
         val matchingBuiltIn = activeTab == LibraryFilterTab.ALL && builtInTitle.contains(keyword.trim(), ignoreCase = true)
         if (current.scores.isEmpty() && (keyword.isBlank() || !matchingBuiltIn)) {
@@ -234,6 +237,7 @@ internal fun ScoreLibraryScreen(
                     if (!selected) controller.select(score.id)
                 }
             ) {
+                TextButton(enabled = rowEnabled, onClick = { onViewScore(score.id) }) { Text("看谱") }
                 var menuOpen by remember { mutableStateOf(false) }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     FavoriteToggle(isFavorite = score.isFavorite, enabled = rowEnabled) {

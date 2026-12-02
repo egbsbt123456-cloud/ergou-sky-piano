@@ -212,6 +212,8 @@ internal class ScoreLibrary(private val filesDir: File) {
         return ScoreDeletion(clearedSelection, copiesRemoved)
     }
 
+    fun readScore(id: String): ScoreParseResult = readParsedScore(requireEntry(index(), id))
+
     fun selected(): ScoreParseResult? = selectedWithId()?.parsed
 
     fun selectedWithId(): SelectedLibraryScore? {

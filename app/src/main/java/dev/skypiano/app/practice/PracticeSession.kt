@@ -34,13 +34,17 @@ internal class PracticeSession(private val score: MusicScore, clock: MonotonicCl
         start >= 0 && end <= durationMs && start < end &&
             lowerBound(start) < lowerBound(end)
 
-    fun start(loop: LongRange? = null): Boolean {
+    fun start(loop: LongRange? = null, startAtMs: Long = 0): Boolean {
         if (stage == PracticePhase.COUNTDOWN || stage == PracticePhase.PLAYING) return false
         if (loop != null && !canLoop(loop.first, loop.last)) return false
-        fromMs = loop?.first ?: 0
+        val start = loop?.first ?: startAtMs
+        if (start < 0 || start >= durationMs) return false
+        val firstEvent = lowerBound(start)
+        if (firstEvent == score.events.size) return false
+        fromMs = start
         untilMs = loop?.last ?: durationMs
         repeat = loop != null
-        first = lowerBound(fromMs)
+        first = firstEvent
         endExclusive = lowerBound(untilMs)
         stage = PracticePhase.COUNTDOWN
         timeline.reset()

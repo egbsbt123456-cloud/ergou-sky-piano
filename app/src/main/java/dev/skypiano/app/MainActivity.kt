@@ -36,6 +36,7 @@ import dev.skypiano.app.ui.midi.MidiConversionScreen
 import dev.skypiano.app.ui.midi.MidiHomeScreen
 import dev.skypiano.app.ui.play.PlayHomeScreen
 import dev.skypiano.app.ui.practice.PracticeScreen
+import dev.skypiano.app.ui.practice.ScoreSheetScreen
 import dev.skypiano.app.ui.recording.RecordingDraft
 import dev.skypiano.app.ui.recording.RecordingScreen
 import dev.skypiano.app.ui.settings.PermissionTutorialScreen
@@ -146,6 +147,8 @@ private fun App(lifecycle: Lifecycle, recordingDraft: RecordingDraft) {
         var busy by remember { mutableStateOf(false) }
         var initializing by remember { mutableStateOf(true) }
         val working = busy || initializing
+        var showSheet by rememberSaveable { mutableStateOf(false) }
+        var sheetScoreId by rememberSaveable { mutableStateOf<String?>(null) }
         var showPractice by rememberSaveable { mutableStateOf(false) }
         var showRecording by rememberSaveable { mutableStateOf(false) }
         var showPermissionTutorial by rememberSaveable { mutableStateOf(false) }
@@ -305,8 +308,8 @@ private fun App(lifecycle: Lifecycle, recordingDraft: RecordingDraft) {
         val appPlaybackIsCurrent = appPlayback.scoreId == scoreId
         val appPositionMs = if (appPlaybackIsCurrent) appPlayback.positionMs else 0L
         val appIsPlaying = appPlaybackIsCurrent && appPlayback.isPlaying
-        LaunchedEffect(showPractice, showRecording, midi != null) {
-            if (showPractice || showRecording || midi != null) AppPlaybackPlayer.stop()
+        LaunchedEffect(showPractice, showSheet, showRecording, midi != null) {
+            if (showPractice || showSheet || showRecording || midi != null) AppPlaybackPlayer.stop()
         }
         var appSeekPreviewMs by remember(scoreId) { mutableStateOf<Float?>(null) }
         val canPlayInApp = cardReady && playableScore != null && cardTotalMs > 0
@@ -341,7 +344,7 @@ private fun App(lifecycle: Lifecycle, recordingDraft: RecordingDraft) {
         if (showAudioLicenses) AudioLicensesDialog(onClose = { showAudioLicenses = false })
         Scaffold(
             bottomBar = {
-                if (!showRecording && !showPractice && midi == null) {
+                if (!showRecording && !showPractice && !showSheet && midi == null) {
                     NavigationBar {
                         MainTab.entries.forEach { tab ->
                             NavigationBarItem(
@@ -371,6 +374,15 @@ private fun App(lifecycle: Lifecycle, recordingDraft: RecordingDraft) {
                         }
                     },
                     modifier = Modifier.fillMaxSize().padding(insets).padding(16.dp)
+                )
+                return@Scaffold
+            }
+            if (showSheet) {
+                ScoreSheetScreen(
+                    scoreId = sheetScoreId,
+                    lifecycle = lifecycle,
+                    onBack = { showSheet = false },
+                    modifier = Modifier.fillMaxSize().padding(insets)
                 )
                 return@Scaffold
             }
@@ -470,6 +482,10 @@ private fun App(lifecycle: Lifecycle, recordingDraft: RecordingDraft) {
                 when (currentTab) {
                     MainTab.LIBRARY -> ScoreLibraryScreen(
                         builtInTitle = builtInScore?.name ?: "内置试奏曲",
+                        onViewScore = { id ->
+                            sheetScoreId = id
+                            showSheet = true
+                        },
                         modifier = Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 12.dp)
                     )
                     MainTab.PLAY -> PlayHomeScreen(

@@ -131,6 +131,9 @@ internal object ImportedScoreStore {
     }
 
     /** Resolve the current score for playback. Null means the built-in demo. */
+    suspend fun readScore(context: Context, id: String): MusicScore =
+        access(context) { it.readScore(id).score }
+
     suspend fun selected(context: Context) = access(context, ScoreLibrary::selected)
 
     suspend fun selectedWithId(context: Context): SelectedLibraryScore? =
